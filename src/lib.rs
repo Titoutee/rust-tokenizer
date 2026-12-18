@@ -15,10 +15,20 @@ pub fn top_pair(ids: &[u16]) -> Option<(u16, u16)> {
         *counts.entry((a, b)).or_insert(0) += 1;
     }
 
-    counts
-        .into_iter()
-        .max_by_key(|&(_, count)| count)
-        .map(|(pair, _)| pair)
+    let mut winner = None;
+    let mut winner_count = 0;
+
+    for &[a, b] in ids.array_windows() {
+        let pair = (a, b);
+        let count = counts[&pair];
+
+        if count > winner_count {
+            winner = Some(pair);
+            winner_count = count;
+        }
+    }
+
+    winner
 }
 
 #[cfg(test)]
@@ -26,9 +36,82 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_1() {
+    fn text_as_bytes_of_ascii_text() {
+        assert_eq!(text_as_bytes("hello"), vec![104, 101, 108, 108, 111]);
+    }
+
+    #[test]
+    fn text_as_bytes_of_empty_text_is_empty() {
+        assert!(text_as_bytes("").is_empty());
+    }
+
+    #[test]
+    fn text_as_bytes_of_unicode_text() {
         let text = "hi 👋";
         let bytes = text_as_bytes(text);
         assert_eq!(dbg_bytes_json(&bytes), "[104,105,32,240,159,145,139]");
+    }
+
+    #[test]
+    fn text_as_bytes_does_not_normalize_text() {
+        assert_ne!(text_as_bytes("e\u{301}"), text_as_bytes("é"));
+        assert_eq!(text_as_bytes("e\u{301}"), vec![101, 204, 129]);
+        assert_eq!(text_as_bytes("é"), vec![195, 169]);
+    }
+
+    #[test]
+    fn dbg_bytes_json_formats_empty_slice() {
+        assert_eq!(dbg_bytes_json(&[]), "[]");
+    }
+
+    #[test]
+    fn dbg_bytes_json_formats_ascii_bytes() {
+        assert_eq!(dbg_bytes_json(&[0, 32, 127, 255]), "[0,32,127,255]");
+    }
+
+    #[test]
+    fn dbg_bytes_json_formats_unicode_utf8_bytes() {
+        assert_eq!(
+            dbg_bytes_json(&text_as_bytes("hi 👋")),
+            "[104,105,32,240,159,145,139]"
+        );
+    }
+
+    #[test]
+    fn top_pair_returns_none_for_empty_input() {
+        assert_eq!(top_pair(&[]), None);
+    }
+
+    #[test]
+    fn top_pair_returns_none_for_one_item() {
+        assert_eq!(top_pair(&[42]), None);
+    }
+
+    #[test]
+    fn top_pair_finds_repeated_pair() {
+        assert_eq!(top_pair(&[1, 2, 3, 1, 2]), Some((1, 2)));
+    }
+
+    #[test]
+    fn top_pair_supports_zero_values() {
+        assert_eq!(top_pair(&[0, 0, 0]), Some((0, 0)));
+    }
+
+    #[test]
+    fn top_pair_supports_maximum_u16_values() {
+        assert_eq!(
+            top_pair(&[u16::MAX, u16::MAX, 7]),
+            Some((u16::MAX, u16::MAX))
+        );
+    }
+
+    #[test]
+    fn top_pair_uses_first_pair_for_a_tie() {
+        assert_eq!(top_pair(&[1, 2, 3, 4, 1, 2, 3, 4]), Some((1, 2)));
+    }
+
+    #[test]
+    fn top_pair_counts_overlapping_adjacent_pairs() {
+        assert_eq!(top_pair(&[5, 5, 5]), Some((5, 5)));
     }
 }

@@ -32,3 +32,49 @@ fn main() {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_bytes_command() {
+        let args = Args::try_parse_from(["rust-tokenizer", "bytes"]).unwrap();
+        assert_eq!(args.command, Command::Bytes);
+    }
+
+    #[test]
+    fn parses_top_pair_command() {
+        let args = Args::try_parse_from(["rust-tokenizer", "top-pair"]).unwrap();
+        assert_eq!(args.command, Command::TopPair);
+    }
+
+    #[test]
+    fn rejects_missing_command() {
+        assert!(Args::try_parse_from(["rust-tokenizer"]).is_err());
+    }
+
+    #[test]
+    fn rejects_unknown_command() {
+        assert!(Args::try_parse_from(["rust-tokenizer", "unknown"]).is_err());
+    }
+
+    #[test]
+    fn rejects_extra_arguments() {
+        assert!(Args::try_parse_from(["rust-tokenizer", "bytes", "extra"]).is_err());
+    }
+
+    #[test]
+    fn command_variants_can_be_cloned() {
+        let command = Command::TopPair;
+        assert_eq!(command.clone(), Command::TopPair);
+    }
+
+    #[test]
+    fn command_variants_implement_hash() {
+        use std::collections::HashSet;
+
+        let commands: HashSet<Command> = [Command::Bytes, Command::TopPair].into_iter().collect();
+        assert_eq!(commands.len(), 2);
+    }
+}

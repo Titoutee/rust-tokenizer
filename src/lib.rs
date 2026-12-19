@@ -31,6 +31,42 @@ pub fn top_pair(ids: &[u16]) -> Option<(u16, u16)> {
     winner
 }
 
+pub struct IdCount(u16);
+
+impl Default for IdCount {
+    fn default() -> Self {
+        IdCount(256)
+    }
+}
+
+impl IdCount {
+    pub fn next(&self) -> u16 {
+        self.0.saturating_add(1)
+    }
+
+    pub fn next_mut(&mut self) -> u16 {
+        self.0 = self.0.saturating_add(1);
+        self.0
+    }
+}
+
+pub fn merge_pairs(ids: &mut [u16], pair: (u16, u16), count: &mut IdCount) -> Vec<u16> {
+    let mut merged = Vec::with_capacity(ids.len());
+    let mut index = 0;
+
+    while index < ids.len() {
+        if index + 1 < ids.len() && (ids[index], ids[index + 1]) == pair {
+            merged.push(count.0);
+            index += 2;
+        } else {
+            merged.push(ids[index]);
+            index += 1;
+        }
+    }
+    let _ = count.next_mut();
+    merged
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -113,5 +149,21 @@ mod tests {
     #[test]
     fn top_pair_counts_overlapping_adjacent_pairs() {
         assert_eq!(top_pair(&[5, 5, 5]), Some((5, 5)));
+    }
+
+    #[test]
+    fn merge_pairs_merges_adjacent_pairs() {
+        let mut ids = vec![1, 2, 3, 1, 2];
+        let mut count = IdCount::default();
+        let merged = merge_pairs(&mut ids, (1, 2), &mut count);
+        assert_eq!(merged, vec![256, 3, 256]);
+    }
+
+    #[test]
+    fn merge_pairs_merges_overlapping_adjacent_pairs() {
+        let mut ids = vec![5, 5, 5];
+        let mut count = IdCount::default();
+        let merged = merge_pairs(&mut ids, (5, 5), &mut count);
+        assert_eq!(merged, vec![256, 5]);
     }
 }

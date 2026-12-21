@@ -1,5 +1,7 @@
+use std::io;
+
 use clap::{Parser, Subcommand};
-use rust_tokenizer::{dbg_bytes_json, text_as_bytes, top_pair};
+use rust_tokenizer::{IdCount, merge_pairs, text_as_bytes, top_pair, train};
 
 /// Simple command parser
 #[derive(Parser, Debug)]
@@ -9,19 +11,46 @@ struct Args {
     command: Command,
 }
 
+fn parse_pair(s: &str) -> Result<(i32, i32), String> {
+    let (a, b) = s
+        .split_once(',')
+        .ok_or_else(|| "Expected format: <VAL1>,<VAL2> (e.g. 1,2)".to_string())?;
+
+    let a = a
+        .parse::<i32>()
+        .map_err(|_| format!("'{}' is not a valid integer", a))?;
+    let b = b
+        .parse::<i32>()
+        .map_err(|_| format!("'{}' is not a valid integer", b))?;
+
+    Ok((a, b))
+}
+
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq, Hash)]
 enum Command {
     Bytes,
     TopPair,
+    MergePairs {
+        #[arg(long, value_parser = parse_pair)]
+        pair: (i32, i32),
+    },
+    Train {
+        #[arg(short)]
+        text_file: String,
+
+        #[arg(long)]
+        num_merges: usize,
+    },
 }
 
-fn main() {
+fn main() -> Result<(), io::Error> {
     let args = Args::parse();
+    let mut count = IdCount::default();
 
     match args.command {
         Command::Bytes => {
             let bytes = text_as_bytes("Hello, world!");
-            println!("{}", dbg_bytes_json(&bytes));
+            println!("{}", serde_json::to_string(&bytes).unwrap());
         }
 
         Command::TopPair => {
@@ -30,7 +59,31 @@ fn main() {
             let res = top_pair(&json_arr).unwrap();
             println!("{}, {}", res.0, res.1);
         }
+
+        Command::MergePairs { pair } => {
+            let pair = (pair.0 as u16, pair.1 as u16);
+            let json_arr = "[1, 2, 3, 1, 2]";
+            let mut json_arr: Vec<u16> = serde_json::from_str(json_arr).unwrap();
+            let res = merge_pairs(&mut json_arr[..], pair, &mut count);
+            println!("{}", serde_json::to_string(&res).unwrap());
+        }
+
+        Command::Train {
+            text_file,
+            num_merges,
+        } => {
+            let bytes: Vec<u16> = std::fs::read_to_string(&text_file)?
+                .as_bytes()
+                .iter()
+                .map(|&c| c as u16)
+                .collect();
+
+            let res = train(&bytes, num_merges, &mut count);
+            println!("{}", serde_json::to_string(&res).unwrap());
+        }
     }
+
+    Ok(())
 }
 
 #[cfg(test)]
@@ -47,6 +100,13 @@ mod tests {
     fn parses_top_pair_command() {
         let args = Args::try_parse_from(["rust-tokenizer", "top-pair"]).unwrap();
         assert_eq!(args.command, Command::TopPair);
+    }
+
+    #[test]
+    fn parses_merge_pairs_command() {
+        let args =
+            Args::try_parse_from(["rust-tokenizer", "merge-pairs", "--pair", "1,2"]).unwrap();
+        assert_eq!(args.command, Command::MergePairs { pair: (1, 2) });
     }
 
     #[test]
@@ -74,7 +134,13 @@ mod tests {
     fn command_variants_implement_hash() {
         use std::collections::HashSet;
 
-        let commands: HashSet<Command> = [Command::Bytes, Command::TopPair].into_iter().collect();
-        assert_eq!(commands.len(), 2);
+        let commands: HashSet<Command> = [
+            Command::Bytes,
+            Command::TopPair,
+            Command::MergePairs { pair: (1, 2) },
+        ]
+        .into_iter()
+        .collect();
+        assert_eq!(commands.len(), 3);
     }
 }

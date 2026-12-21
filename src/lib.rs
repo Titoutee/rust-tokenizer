@@ -1,11 +1,26 @@
 use std::collections::HashMap;
 
-pub fn text_as_bytes(text: &str) -> Vec<u8> {
-    text.as_bytes().to_vec()
+pub struct IdCount(u16);
+
+impl Default for IdCount {
+    fn default() -> Self {
+        IdCount(256)
+    }
 }
 
-pub fn dbg_bytes_json(bytes: &[u8]) -> String {
-    serde_json::to_string(bytes).unwrap_or_else(|_| "JSON serialisation error".into())
+impl IdCount {
+    pub fn next(&self) -> u16 {
+        self.0.saturating_add(1)
+    }
+
+    pub fn next_mut(&mut self) -> u16 {
+        self.0 = self.0.saturating_add(1);
+        self.0
+    }
+}
+
+pub fn text_as_bytes(text: &str) -> Vec<u16> {
+    text.as_bytes().iter().map(|&c| c as u16).collect()
 }
 
 pub fn top_pair(ids: &[u16]) -> Option<(u16, u16)> {
@@ -31,26 +46,7 @@ pub fn top_pair(ids: &[u16]) -> Option<(u16, u16)> {
     winner
 }
 
-pub struct IdCount(u16);
-
-impl Default for IdCount {
-    fn default() -> Self {
-        IdCount(256)
-    }
-}
-
-impl IdCount {
-    pub fn next(&self) -> u16 {
-        self.0.saturating_add(1)
-    }
-
-    pub fn next_mut(&mut self) -> u16 {
-        self.0 = self.0.saturating_add(1);
-        self.0
-    }
-}
-
-pub fn merge_pairs(ids: &mut [u16], pair: (u16, u16), count: &mut IdCount) -> Vec<u16> {
+pub fn merge_pairs(ids: &[u16], pair: (u16, u16), count: &mut IdCount) -> Vec<u16> {
     let mut merged = Vec::with_capacity(ids.len());
     let mut index = 0;
 
@@ -65,6 +61,21 @@ pub fn merge_pairs(ids: &mut [u16], pair: (u16, u16), count: &mut IdCount) -> Ve
     }
     let _ = count.next_mut();
     merged
+}
+
+pub fn train(ids: &[u16], num_merges: usize, count: &mut IdCount) -> Vec<(u16, u16)> {
+    let mut trained_ids = ids.to_vec();
+    let mut merged_pairs = vec![];
+
+    for _ in 0..num_merges {
+        let Some(pair) = top_pair(&trained_ids) else {
+            break;
+        };
+        trained_ids = merge_pairs(&trained_ids, pair, count);
+        merged_pairs.push(pair);
+    }
+
+    merged_pairs
 }
 
 #[cfg(test)]
@@ -85,7 +96,10 @@ mod tests {
     fn text_as_bytes_of_unicode_text() {
         let text = "hi 👋";
         let bytes = text_as_bytes(text);
-        assert_eq!(dbg_bytes_json(&bytes), "[104,105,32,240,159,145,139]");
+        assert_eq!(
+            serde_json::to_string(&bytes).unwrap(),
+            "[104,105,32,240,159,145,139]"
+        );
     }
 
     #[test]
@@ -97,18 +111,21 @@ mod tests {
 
     #[test]
     fn dbg_bytes_json_formats_empty_slice() {
-        assert_eq!(dbg_bytes_json(&[]), "[]");
+        assert_eq!(serde_json::to_string::<[u16]>(&[]).unwrap(), "[]");
     }
 
     #[test]
     fn dbg_bytes_json_formats_ascii_bytes() {
-        assert_eq!(dbg_bytes_json(&[0, 32, 127, 255]), "[0,32,127,255]");
+        assert_eq!(
+            serde_json::to_string(&[0, 32, 127, 255]).unwrap(),
+            "[0,32,127,255]"
+        );
     }
 
     #[test]
     fn dbg_bytes_json_formats_unicode_utf8_bytes() {
         assert_eq!(
-            dbg_bytes_json(&text_as_bytes("hi 👋")),
+            serde_json::to_string(&text_as_bytes("hi 👋")).unwrap(),
             "[104,105,32,240,159,145,139]"
         );
     }
@@ -165,5 +182,13 @@ mod tests {
         let mut count = IdCount::default();
         let merged = merge_pairs(&mut ids, (5, 5), &mut count);
         assert_eq!(merged, vec![256, 5]);
+    }
+
+    #[test]
+    fn train_1() {
+        let ids = vec![5, 5, 5];
+        let mut count = IdCount::default();
+        let trained = train(&ids, 1, &mut count);
+        assert_eq!(trained, vec![(5, 5)]);
     }
 }

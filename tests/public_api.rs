@@ -1,4 +1,4 @@
-use rust_tokenizer::{dbg_bytes_json, text_as_bytes, top_pair};
+use rust_tokenizer::{text_as_bytes, top_pair};
 
 #[test]
 fn text_is_encoded_as_utf8_bytes() {
@@ -7,7 +7,7 @@ fn text_is_encoded_as_utf8_bytes() {
 
 #[test]
 fn empty_text_has_no_bytes() {
-    assert_eq!(text_as_bytes(""), Vec::<u8>::new());
+    assert_eq!(text_as_bytes(""), Vec::<u16>::new());
 }
 
 #[test]
@@ -27,19 +27,22 @@ fn null_and_control_characters_are_preserved() {
 
 #[test]
 fn json_empty_bytes() {
-    assert_eq!(dbg_bytes_json(&[]), "[]");
+    assert_eq!(serde_json::to_string::<[u16]>(&[]).unwrap(), "[]");
 }
 
 #[test]
 fn json_byte_range() {
-    assert_eq!(dbg_bytes_json(&[0, 1, 127, 128, 255]), "[0,1,127,128,255]");
+    assert_eq!(
+        serde_json::to_string(&[0, 1, 127, 128, 255]).unwrap(),
+        "[0,1,127,128,255]"
+    );
 }
 
 #[test]
 fn json_round_trips_input_bytes() {
     let bytes = text_as_bytes("Rust");
-    let json = dbg_bytes_json(&bytes);
-    let decoded: Vec<u8> = serde_json::from_str(&json).unwrap();
+    let json = serde_json::to_string(&bytes).unwrap();
+    let decoded: Vec<u16> = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded, bytes);
 }
 

@@ -1,7 +1,8 @@
-use std::io;
-
 use clap::{Parser, Subcommand};
-use rust_tokenizer::{IdCount, merge_pairs, text_as_bytes, top_pair, train};
+use rust_tokenizer::{
+    IdCount, decode, encode, merge_pairs, parse_pair, text_as_bytes, top_pair, train,
+};
+use std::io;
 
 /// Simple command parser
 #[derive(Parser, Debug)]
@@ -9,21 +10,6 @@ use rust_tokenizer::{IdCount, merge_pairs, text_as_bytes, top_pair, train};
 struct Args {
     #[command(subcommand)]
     command: Command,
-}
-
-fn parse_pair(s: &str) -> Result<(i32, i32), String> {
-    let (a, b) = s
-        .split_once(',')
-        .ok_or_else(|| "Expected format: <VAL1>,<VAL2> (e.g. 1,2)".to_string())?;
-
-    let a = a
-        .parse::<i32>()
-        .map_err(|_| format!("'{}' is not a valid integer", a))?;
-    let b = b
-        .parse::<i32>()
-        .map_err(|_| format!("'{}' is not a valid integer", b))?;
-
-    Ok((a, b))
 }
 
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq, Hash)]
@@ -41,6 +27,20 @@ enum Command {
         #[arg(long)]
         num_merges: usize,
     },
+    Encode {
+        #[arg(short)]
+        text_file: String,
+
+        #[arg(long)]
+        merges: String, // .json file path
+    },
+    Decode {
+        #[arg(short)]
+        json_file: String,
+
+        #[arg(long)]
+        merges: String, // .json file path
+    },
 }
 
 fn main() -> Result<(), io::Error> {
@@ -50,7 +50,7 @@ fn main() -> Result<(), io::Error> {
     match args.command {
         Command::Bytes => {
             let bytes = text_as_bytes("Hello, world!");
-            println!("{}", serde_json::to_string(&bytes).unwrap());
+            println!("{}", serde_json::to_string(&bytes)?);
         }
 
         Command::TopPair => {
@@ -65,7 +65,7 @@ fn main() -> Result<(), io::Error> {
             let json_arr = "[1, 2, 3, 1, 2]";
             let mut json_arr: Vec<u16> = serde_json::from_str(json_arr).unwrap();
             let res = merge_pairs(&mut json_arr[..], pair, &mut count);
-            println!("{}", serde_json::to_string(&res).unwrap());
+            println!("{}", serde_json::to_string(&res)?);
         }
 
         Command::Train {
@@ -79,7 +79,31 @@ fn main() -> Result<(), io::Error> {
                 .collect();
 
             let res = train(&bytes, num_merges, &mut count);
-            println!("{}", serde_json::to_string(&res).unwrap());
+            println!("{}", serde_json::to_string(&res)?);
+        }
+
+        Command::Encode { text_file, merges } => {
+            let bytes: Vec<u16> = std::fs::read_to_string(&text_file)?
+                .as_bytes()
+                .iter()
+                .map(|&c| c as u16)
+                .collect();
+
+            let json_raw = std::fs::read_to_string(merges)?;
+            let merges: Vec<(u16, u16)> = serde_json::from_str(&json_raw)?;
+            // println!("{:?}", merges);
+            let res = encode(&bytes, &merges, &mut count);
+            println!("{}", serde_json::to_string(&res)?);
+        }
+
+        Command::Decode { json_file, merges } => {
+            let json_raw_ids = std::fs::read_to_string(&json_file)?;
+            let json_ids: Vec<u16> = serde_json::from_str(&json_raw_ids)?;
+            let json_raw_merges = std::fs::read_to_string(merges)?;
+            let json_merges: Vec<(u16, u16)> = serde_json::from_str(&json_raw_merges)?;
+            let res = decode(&json_ids, &json_merges);
+
+            println!("{}", res);
         }
     }
 

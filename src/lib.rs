@@ -19,6 +19,21 @@ impl IdCount {
     }
 }
 
+pub fn parse_pair(s: &str) -> Result<(i32, i32), String> {
+    let (a, b) = s
+        .split_once(',')
+        .ok_or_else(|| "Expected format: <VAL1>,<VAL2> (e.g. 1,2)".to_string())?;
+
+    let a = a
+        .parse::<i32>()
+        .map_err(|_| format!("'{}' is not a valid integer", a))?;
+    let b = b
+        .parse::<i32>()
+        .map_err(|_| format!("'{}' is not a valid integer", b))?;
+
+    Ok((a, b))
+}
+
 pub fn text_as_bytes(text: &str) -> Vec<u16> {
     text.as_bytes().iter().map(|&c| c as u16).collect()
 }
@@ -76,6 +91,50 @@ pub fn train(ids: &[u16], num_merges: usize, count: &mut IdCount) -> Vec<(u16, u
     }
 
     merged_pairs
+}
+
+pub fn encode(ids: &[u16], merges: &[(u16, u16)], count: &mut IdCount) -> Vec<u16> {
+    let mut encoded: Vec<u16> = ids.iter().map(|&c| c as u16).collect();
+
+    for i in 0..merges.len() {
+        encoded = merge_pairs(&encoded, merges[i], count);
+    }
+
+    encoded
+}
+
+pub fn decode(ids: &[u16], merges: &[(u16, u16)]) -> String {
+    let mut bytes = vec![];
+
+    fn append_id(id: u16, merges: &[(u16, u16)], stack: &mut Vec<u16>, bytes: &mut Vec<u8>) {
+        if id < 256 {
+            bytes.push(id as u8);
+            return;
+        }
+
+        if stack.contains(&id) {
+            return;
+        }
+
+        let Some(index) = id.checked_sub(256).map(|index| index as usize) else {
+            return;
+        };
+        let Some(&(a, b)) = merges.get(index) else {
+            return;
+        };
+
+        stack.push(id);
+        append_id(a, merges, stack, bytes);
+        append_id(b, merges, stack, bytes);
+        stack.pop();
+    }
+
+    let mut stack = vec![];
+    for &id in ids {
+        append_id(id, merges, &mut stack, &mut bytes);
+    }
+
+    String::from_utf8_lossy(&bytes).to_string()
 }
 
 #[cfg(test)]
@@ -190,5 +249,22 @@ mod tests {
         let mut count = IdCount::default();
         let trained = train(&ids, 1, &mut count);
         assert_eq!(trained, vec![(5, 5)]);
+    }
+
+    #[test]
+    fn decode_expands_nested_merge_ids() {
+        let merges = vec![(32, 116), (104, 101), (256, 257)];
+        assert_eq!(decode(&[258], &merges), " the");
+    }
+
+    #[test]
+    fn decode_skips_missing_merge_ids() {
+        assert_eq!(decode(&[65, 300, 66], &[]), "AB");
+    }
+
+    #[test]
+    fn decode_skips_cyclic_merge_ids() {
+        let merges = vec![(256, 65), (66, 257)];
+        assert_eq!(decode(&[256, 257], &merges), "AB");
     }
 }

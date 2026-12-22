@@ -1,4 +1,10 @@
 use std::collections::HashMap;
+pub mod gpt2;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PretokenizeMode {
+    Gpt2,
+}
 
 pub struct IdCount(u16);
 
@@ -101,6 +107,35 @@ pub fn encode(ids: &[u16], merges: &[(u16, u16)], count: &mut IdCount) -> Vec<u1
     }
 
     encoded
+}
+
+pub fn encode_with_pretokenize(
+    text: &str,
+    merges: &[(u16, u16)],
+    count: &mut IdCount,
+    pretokenize: Option<PretokenizeMode>,
+) -> Vec<u16> {
+    match pretokenize {
+        Some(PretokenizeMode::Gpt2) => {
+            let mut result = Vec::new();
+            let chunks = gpt2::PATTERN.find_iter(text).map(Result::unwrap);
+            for chunk in chunks {
+                let chunk_bytes: Vec<u16> = chunk
+                    .as_str()
+                    .as_bytes()
+                    .iter()
+                    .map(|&c| c as u16)
+                    .collect();
+                let encoded = encode(&chunk_bytes, merges, count);
+                result.extend(encoded);
+            }
+            result
+        }
+        None => {
+            let bytes: Vec<u16> = text.as_bytes().iter().map(|&c| c as u16).collect();
+            encode(&bytes, merges, count)
+        }
+    }
 }
 
 pub fn decode(ids: &[u16], merges: &[(u16, u16)]) -> String {

@@ -1,6 +1,7 @@
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use rust_tokenizer::{
-    IdCount, decode, encode, merge_pairs, parse_pair, text_as_bytes, top_pair, train,
+    IdCount, PretokenizeMode, decode, encode_with_pretokenize, merge_pairs, parse_pair,
+    text_as_bytes, top_pair, train,
 };
 use std::io;
 
@@ -10,6 +11,19 @@ use std::io;
 struct Args {
     #[command(subcommand)]
     command: Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, ValueEnum)]
+enum CliPretokenizeMode {
+    Gpt2,
+}
+
+impl From<CliPretokenizeMode> for PretokenizeMode {
+    fn from(mode: CliPretokenizeMode) -> Self {
+        match mode {
+            CliPretokenizeMode::Gpt2 => PretokenizeMode::Gpt2,
+        }
+    }
 }
 
 #[derive(Debug, Subcommand, Clone, PartialEq, Eq, Hash)]
@@ -33,6 +47,9 @@ enum Command {
 
         #[arg(long)]
         merges: String, // .json file path
+
+        #[arg(long, value_enum)]
+        pretokenize: Option<CliPretokenizeMode>,
     },
     Decode {
         #[arg(short)]
@@ -82,17 +99,18 @@ fn main() -> Result<(), io::Error> {
             println!("{}", serde_json::to_string(&res)?);
         }
 
-        Command::Encode { text_file, merges } => {
-            let bytes: Vec<u16> = std::fs::read_to_string(&text_file)?
-                .as_bytes()
-                .iter()
-                .map(|&c| c as u16)
-                .collect();
+        Command::Encode {
+            text_file,
+            merges,
+            pretokenize,
+        } => {
+            let text = std::fs::read_to_string(&text_file)?;
 
             let json_raw = std::fs::read_to_string(merges)?;
             let merges: Vec<(u16, u16)> = serde_json::from_str(&json_raw)?;
-            // println!("{:?}", merges);
-            let res = encode(&bytes, &merges, &mut count);
+
+            let pretokenize_mode = pretokenize.map(Into::into);
+            let res = encode_with_pretokenize(&text, &merges, &mut count, pretokenize_mode);
             println!("{}", serde_json::to_string(&res)?);
         }
 

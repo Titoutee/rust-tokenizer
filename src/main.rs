@@ -1,7 +1,7 @@
 use clap::{Parser, Subcommand, ValueEnum};
 use rust_tokenizer::{
-    IdCount, PretokenizeMode, decode, encode_with_pretokenize, merge_pairs, parse_pair,
-    text_as_bytes, top_pair, train,
+    IdCount, PretokenizeMode, decode, encode_with_gpt2_vocab, encode_with_pretokenize, merge_pairs,
+    parse_pair, text_as_bytes, top_pair, train,
 };
 use std::io;
 
@@ -42,14 +42,29 @@ enum Command {
         num_merges: usize,
     },
     Encode {
-        #[arg(short)]
-        text_file: String,
+        #[arg(
+            value_name = "TEXT_FILE",
+            required_unless_present = "text_file_option",
+            conflicts_with = "text_file_option"
+        )]
+        text_file: Option<String>,
 
-        #[arg(long)]
-        merges: String, // .json file path
+        #[arg(short, conflicts_with = "text_file")]
+        text_file_option: Option<String>,
+
+        #[arg(
+            long,
+            alias = "merges",
+            required_unless_present = "vocab",
+            conflicts_with = "vocab"
+        )]
+        merges_file: Option<String>, // .json file path
 
         #[arg(long, value_enum)]
         pretokenize: Option<CliPretokenizeMode>,
+
+        #[arg(long)]
+        vocab: Option<String>,
     },
     Decode {
         #[arg(short)]
@@ -101,16 +116,33 @@ fn main() -> Result<(), io::Error> {
 
         Command::Encode {
             text_file,
-            merges,
+            text_file_option,
+            merges_file,
             pretokenize,
+            vocab,
         } => {
+            let text_file = text_file.or(text_file_option).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidInput, "a text file path is required")
+            })?;
             let text = std::fs::read_to_string(&text_file)?;
 
-            let json_raw = std::fs::read_to_string(merges)?;
-            let merges: Vec<(u16, u16)> = serde_json::from_str(&json_raw)?;
+            let res = if let Some(vocab_dir) = vocab {
+                let vocab_json =
+                    std::fs::read_to_string(std::path::Path::new(&vocab_dir).join("vocab.json"))?;
+                let merges_txt =
+                    std::fs::read_to_string(std::path::Path::new(&vocab_dir).join("merges.txt"))?;
+                encode_with_gpt2_vocab(&text, &vocab_json, &merges_txt)
+                    .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+            } else {
+                let merges_file = merges_file.ok_or_else(|| {
+                    io::Error::new(io::ErrorKind::InvalidInput, "--merges-file is required")
+                })?;
+                let json_raw = std::fs::read_to_string(merges_file)?;
+                let merges: Vec<(u16, u16)> = serde_json::from_str(&json_raw)?;
 
-            let pretokenize_mode = pretokenize.map(Into::into);
-            let res = encode_with_pretokenize(&text, &merges, &mut count, pretokenize_mode);
+                let pretokenize_mode = pretokenize.map(Into::into);
+                encode_with_pretokenize(&text, &merges, &mut count, pretokenize_mode)
+            };
             println!("{}", serde_json::to_string(&res)?);
         }
 
@@ -142,6 +174,42 @@ mod tests {
     fn parses_top_pair_command() {
         let args = Args::try_parse_from(["rust-tokenizer", "top-pair"]).unwrap();
         assert_eq!(args.command, Command::TopPair);
+    }
+
+    #[test]
+    fn parses_encode_with_vocab_directory() {
+        let args =
+            Args::try_parse_from(["rust-tokenizer", "encode", "text.txt", "--vocab", "gpt2"])
+                .unwrap();
+        assert!(matches!(
+            args.command,
+            Command::Encode {
+                text_file: Some(path),
+                vocab: Some(vocab),
+                ..
+            } if path == "text.txt" && vocab == "gpt2"
+        ));
+    }
+
+    #[test]
+    fn parses_encode_with_legacy_text_file_option() {
+        let args = Args::try_parse_from([
+            "rust-tokenizer",
+            "encode",
+            "-t",
+            "text.txt",
+            "--merges",
+            "merges.json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            args.command,
+            Command::Encode {
+                text_file_option: Some(path),
+                merges_file: Some(merges),
+                ..
+            } if path == "text.txt" && merges == "merges.json"
+        ));
     }
 
     #[test]

@@ -138,6 +138,105 @@ pub fn encode_with_pretokenize(
     }
 }
 
+pub fn encode_with_gpt2_vocab(
+    text: &str,
+    vocab_json: &str,
+    merges_txt: &str,
+) -> Result<Vec<u16>, String> {
+    let vocab: HashMap<String, u16> =
+        serde_json::from_str(vocab_json).map_err(|error| error.to_string())?;
+    let mut lines = merges_txt.lines();
+    let header = lines
+        .next()
+        .ok_or_else(|| "GPT-2 merges file is empty".to_string())?;
+    if !header.starts_with("#version") {
+        return Err("GPT-2 merges file is missing its version header".to_string());
+    }
+
+    let mut merge_ranks = HashMap::new();
+    for (rank, line) in lines.enumerate() {
+        let mut pair = line.split_whitespace();
+        let left = pair
+            .next()
+            .ok_or_else(|| format!("Invalid merge on line {}", rank + 2))?;
+        let right = pair
+            .next()
+            .ok_or_else(|| format!("Invalid merge on line {}", rank + 2))?;
+        if pair.next().is_some() {
+            return Err(format!("Invalid merge on line {}", rank + 2));
+        }
+        merge_ranks.insert((left.to_string(), right.to_string()), rank);
+    }
+
+    let mut encoded = Vec::new();
+    for chunk in gpt2::PATTERN.find_iter(text) {
+        let chunk = chunk.map_err(|error| error.to_string())?;
+        let mut symbols: Vec<String> = chunk
+            .as_str()
+            .as_bytes()
+            .iter()
+            .map(|&byte| byte_to_unicode(byte).to_string())
+            .collect();
+
+        loop {
+            let best_pair = symbols
+                .windows(2)
+                .enumerate()
+                .filter_map(|(index, pair)| {
+                    merge_ranks
+                        .get(&(pair[0].clone(), pair[1].clone()))
+                        .map(|&rank| (rank, index))
+                })
+                .min_by_key(|&(rank, index)| (rank, index));
+            let Some((_, best_index)) = best_pair else {
+                break;
+            };
+            let pair = (symbols[best_index].clone(), symbols[best_index + 1].clone());
+            let mut merged = Vec::with_capacity(symbols.len());
+            let mut index = 0;
+            while index < symbols.len() {
+                if index + 1 < symbols.len()
+                    && symbols[index] == pair.0
+                    && symbols[index + 1] == pair.1
+                {
+                    merged.push(format!("{}{}", pair.0, pair.1));
+                    index += 2;
+                } else {
+                    merged.push(symbols[index].clone());
+                    index += 1;
+                }
+            }
+            symbols = merged;
+        }
+
+        for symbol in symbols {
+            let id = vocab
+                .get(&symbol)
+                .ok_or_else(|| format!("Token is missing from GPT-2 vocabulary: {symbol:?}"))?;
+            encoded.push(*id);
+        }
+    }
+
+    Ok(encoded)
+}
+
+fn byte_to_unicode(byte: u8) -> char {
+    if (33..=126).contains(&byte) || (161..=172).contains(&byte) || (174..=255).contains(&byte) {
+        byte as char
+    } else {
+        let mut offset = 0;
+        for value in 0..byte {
+            if !((33..=126).contains(&value)
+                || (161..=172).contains(&value)
+                || (174..=255).contains(&value))
+            {
+                offset += 1;
+            }
+        }
+        char::from_u32(256 + offset).expect("byte encoder maps to a valid Unicode scalar")
+    }
+}
+
 pub fn decode(ids: &[u16], merges: &[(u16, u16)]) -> String {
     let mut bytes = vec![];
 
@@ -301,5 +400,31 @@ mod tests {
     fn decode_skips_cyclic_merge_ids() {
         let merges = vec![(256, 65), (66, 257)];
         assert_eq!(decode(&[256, 257], &merges), "AB");
+    }
+
+    #[test]
+    fn gpt2_vocab_encoding_maps_bytes_and_applies_ranked_merges() {
+        let vocab = r#"{"Ġ": 220, "H": 39, "i": 72, "ĠH": 300, "ĠHi": 301, "!": 0}"#;
+        let merges = "#version: 0.2\nĠ H\nĠH i\n";
+        assert_eq!(
+            encode_with_gpt2_vocab(" Hi!", vocab, merges).unwrap(),
+            vec![301, 0]
+        );
+    }
+
+    #[test]
+    fn gpt2_vocab_encoding_uses_gpt2_pretoken_boundaries() {
+        let vocab = r#"{"a": 64, "Ċ": 198}"#;
+        let merges = "#version: 0.2\nĊ Ċ\n";
+        assert_eq!(
+            encode_with_gpt2_vocab("a\n\na", vocab, merges).unwrap(),
+            vec![64, 198, 198, 64]
+        );
+    }
+
+    #[test]
+    fn gpt2_vocab_encoding_reports_missing_tokens() {
+        let error = encode_with_gpt2_vocab("x", "{}", "#version: 0.2\n").unwrap_err();
+        assert!(error.contains("missing from GPT-2 vocabulary"));
     }
 }
